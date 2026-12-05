@@ -20,16 +20,20 @@ with sync_playwright() as p:
     print("=== ページタイトル ===")
     print(page.title())
 
-    print("=== ページの内容 ===")
+    button = page.locator(
+        '.checkinDateSelectorButton[data-params*="stayPeopleNum=3&"]'
+    ).first
+
+    print("=== 3名用カレンダーを開く ===")
+    button.click()
+    page.wait_for_timeout(5000)
+
+    print("=== カレンダーの表示内容 ===")
     print(page.locator("body").inner_text())
 
-    print("=== カレンダーボタンの調査 ===")
-    buttons = page.get_by_text("カレンダー", exact=True)
-
-    for i in range(buttons.count()):
-        print(i, buttons.nth(i).evaluate(
-            "(el) => el.parentElement.outerHTML"
-        ))
+    print("=== カレンダーのHTML ===")
+    for table in page.locator("table:visible").all():
+        print(table.evaluate("(el) => el.outerHTML"))
 
     page.screenshot(path="page.png", full_page=True)
 
