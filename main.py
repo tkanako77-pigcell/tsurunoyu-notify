@@ -199,4 +199,5 @@ if errors:
     raise SystemExit(1)
     from notify import notify
 
+from notify import notify
 notify(results)
