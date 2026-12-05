@@ -142,7 +142,10 @@ with sync_playwright() as p:
                                 f"判定保留：{stay_date}",
                                 cell["text"]
                             )
-
+                    if uncertain:
+                        errors.append(
+                            f"{name} {people}名 {current}: 判定保留あり"
+    )
                     if not found:
                         if uncertain:
                             print("判定保留あり")
@@ -194,3 +197,6 @@ if errors:
     for error in errors:
         print(error)
     raise SystemExit(1)
+    from notify import notify
+
+notify(results)
