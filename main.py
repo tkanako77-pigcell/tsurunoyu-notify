@@ -1,10 +1,17 @@
 
 from playwright.sync_api import sync_playwright
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 URL = (
     "https://www.hitou.or.jp/provider/hotel_plan"
     "?sourcePage=plalist&planId=293223"
 )
+
+PEOPLE = [2, 3]
+MONTHS = 4
+
+today = datetime.now(ZoneInfo("Asia/Tokyo")).date()
 
 with sync_playwright() as p:
     browser = p.chromium.launch(headless=True)
@@ -14,26 +21,90 @@ with sync_playwright() as p:
         timezone_id="Asia/Tokyo"
     )
 
-    page.goto(URL, wait_until="domcontentloaded")
-    page.wait_for_timeout(5000)
+    for people in PEOPLE:
 
-    print("=== ページタイトル ===")
-    print(page.title())
+        page.goto(URL, wait_until="domcontentloaded")
 
-    button = page.locator(
-        '.checkinDateSelectorButton[data-params*="stayPeopleNum=3&"]'
-    ).first
+        button = page.locator(
+            f'.checkinDateSelectorButton'
+            f'[data-params*="stayPeopleNum={people}&"]'
+        ).first
 
-    print("=== 3名用カレンダーを開く ===")
-    button.click()
-    page.wait_for_timeout(5000)
+        button.click()
 
-    print("=== カレンダーの表示内容 ===")
-    print(page.locator("body").inner_text())
+        page.locator(
+            'td.checkin-date-selecotor-td:visible'
+        ).first.wait_for(timeout=30000)
 
-    print("=== カレンダーのHTML ===")
-    for table in page.locator("table:visible").all():
-        print(table.evaluate("(el) => el.outerHTML"))
+        page.wait_for_timeout(2000)
+
+        print(f"\n=== {people}名用カレンダー ===")
+
+        for month in range(MONTHS):
+
+            current = page.locator(
+                "#current-month"
+            ).inner_text()
+
+            print(f"\n【{current}】")
+
+            cells = page.locator(
+                "td.checkin-date-selecotor-td.available:visible"
+            )
+
+            found = False
+
+            for cell in cells.all():
+
+                raw_date = cell.locator(
+                    'input[name="selected-date"]'
+                ).get_attribute("value")
+
+                stay_date = datetime.strptime(
+                    raw_date, "%Y:%m:%d"
+                ).date()
+
+                if stay_date < today:
+                    continue
+
+                rooms = cell.locator(
+                    ".room-count"
+                ).inner_text()
+
+                fee = cell.locator(
+                    ".fee"
+                ).inner_text()
+
+                print(
+                    f"空室あり：{stay_date} "
+                    f"{people}名 "
+                    f"{rooms}部屋 "
+                    f"{fee}"
+                )
+
+                found = True
+
+            if not found:
+                print("空室なし")
+
+            if month < MONTHS - 1:
+
+                next_button = page.locator("#nav-next")
+
+                if not next_button.is_visible():
+                    break
+
+                next_button.click()
+
+                page.wait_for_function(
+                    """old => document.querySelector(
+                        '#current-month'
+                    ).innerText !== old""",
+                    arg=current,
+                    timeout=20000
+                )
+
+                page.wait_for_timeout(2000)
 
     page.screenshot(path="page.png", full_page=True)
 
