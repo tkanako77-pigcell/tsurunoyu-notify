@@ -1,17 +1,29 @@
 
 from playwright.sync_api import sync_playwright
-from datetime import datetime
+from datetime import datetime, date
 from zoneinfo import ZoneInfo
 
-URL = (
-    "https://www.hitou.or.jp/provider/hotel_plan"
-    "?sourcePage=plalist&planId=293223"
-)
+BASE_URL = "https://www.hitou.or.jp/provider/hotel_plan?planId="
+
+PLANS = [
+    ("本陣・冬季", "293229", [11, 12, 1, 2, 3]),
+    ("本陣・夏季", "293324", [4, 5, 6, 7, 8, 9, 10]),
+    ("一号館・冬季", "293223", [11, 12, 1, 2, 3]),
+    ("一号館・夏季", "293327", [4, 5, 6, 7, 8, 9, 10]),
+]
 
 PEOPLE = [2, 3]
 MONTHS = 4
 
 today = datetime.now(ZoneInfo("Asia/Tokyo")).date()
+
+target_months = [
+    (today.month - 1 + i) % 12 + 1
+    for i in range(MONTHS)
+]
+
+results = {}
+errors = []
 
 with sync_playwright() as p:
     browser = p.chromium.launch(headless=True)
@@ -21,111 +33,164 @@ with sync_playwright() as p:
         timezone_id="Asia/Tokyo"
     )
 
-    for people in PEOPLE:
+    for name, plan_id, season in PLANS:
 
-        page.goto(URL, wait_until="domcontentloaded")
+        if not any(m in season for m in target_months):
+            print(f"\n{name}：対象期間外")
+            continue
 
-        button = page.locator(
-            f'.checkinDateSelectorButton'
-            f'[data-params*="stayPeopleNum={people}&"]'
-        ).first
+        for people in PEOPLE:
 
-        button.click()
+            print(f"\n=== {name} {people}名 ===")
 
-        page.locator(
-            'td.checkin-date-selecotor-td:visible'
-        ).first.wait_for(timeout=30000)
-
-        page.wait_for_timeout(3000)
-
-        print(f"\n=== {people}名用カレンダー ===")
-
-        for month in range(MONTHS):
-
-            current = page.locator(
-                "#current-month"
-            ).inner_text()
-
-            print(f"\n【{current}】")
-
-            cells = page.locator(
-                "td.checkin-date-selecotor-td.available:visible"
-            ).evaluate_all("""
-                elements => elements.map(el => ({
-                    date: el.querySelector(
-                        'input[name="selected-date"]'
-                    )?.value,
-                    rooms: el.querySelector(
-                        '.room-count'
-                    )?.innerText,
-                    fee: el.querySelector(
-                        '.fee'
-                    )?.innerText,
-                    html: el.outerHTML
-                }))
-            """)
-
-            found = False
-            uncertain = False
-
-            for cell in cells:
-
-                if not cell["date"]:
-                    uncertain = True
-                    print("日付取得不可:", cell["html"])
-                    continue
-
-                stay_date = datetime.strptime(
-                    cell["date"], "%Y:%m:%d"
-                ).date()
-
-                if stay_date < today:
-                    continue
-
-                if not cell["rooms"]:
-
-                    uncertain = True
-                    print(f"表示形式要確認：{stay_date}")
-                    print(cell["html"])
-                    continue
-
-                rooms = cell["rooms"]
-                fee = cell["fee"] or "料金不明"
-
-                print(
-                    f"空室あり：{stay_date} "
-                    f"{people}名 "
-                    f"{rooms}部屋 "
-                    f"{fee}"
+            try:
+                page.goto(
+                    BASE_URL + plan_id,
+                    wait_until="domcontentloaded"
                 )
 
-                found = True
+                button = page.locator(
+                    f'.checkinDateSelectorButton'
+                    f'[data-params*="stayPeopleNum={people}&"]'
+                ).first
 
-            if not found:
-                if uncertain:
-                    print("空室状況の判定保留")
-                else:
-                    print("空室なし")
+                button.click(timeout=20000)
 
-            if month < MONTHS - 1:
-
-                next_button = page.locator("#nav-next")
-
-                if not next_button.is_visible():
-                    break
-
-                next_button.click()
-
-                page.wait_for_function(
-                    """old => document.querySelector(
-                        '#current-month'
-                    ).innerText !== old""",
-                    arg=current,
-                    timeout=20000
-                )
+                page.locator(
+                    'td.checkin-date-selecotor-td:visible'
+                ).first.wait_for(timeout=30000)
 
                 page.wait_for_timeout(3000)
 
-    page.screenshot(path="page.png", full_page=True)
+                for month in range(MONTHS):
 
+                    current = page.locator(
+                        "#current-month"
+                    ).inner_text()
+
+                    print(f"【{current}】")
+
+                    cells = page.locator(
+                        "td.checkin-date-selecotor-td:visible"
+                    ).evaluate_all("""
+                        elements => elements.map(el => ({
+                            date: el.querySelector(
+                                'input[name="selected-date"]'
+                            )?.value,
+                            rooms: el.querySelector(
+                                '.room-count'
+                            )?.innerText,
+                            fee: el.querySelector(
+                                '.fee'
+                            )?.innerText,
+                            text: el.innerText
+                        }))
+                    """)
+
+                    if not cells:
+                        raise RuntimeError(
+                            "カレンダー取得失敗"
+                        )
+
+                    found = False
+                    uncertain = False
+
+                    for cell in cells:
+
+                        if not cell["date"]:
+                            continue
+
+                        stay_date = date(
+                            *map(int, cell["date"].split(":"))
+                        )
+
+                        if stay_date < today:
+                            continue
+
+                        if stay_date.month not in season:
+                            continue
+
+                        rooms = cell["rooms"]
+
+                        if rooms and rooms.strip().isdigit():
+
+                            if int(rooms.strip()) < 1:
+                                continue
+
+                            fee = cell["fee"] or "料金不明"
+
+                            key = (
+                                name,
+                                str(stay_date),
+                                people
+                            )
+
+                            if key not in results:
+                                results[key] = (rooms, fee)
+
+                                print(
+                                    f"空室あり：{stay_date} "
+                                    f"{people}名 "
+                                    f"{rooms}部屋 {fee}"
+                                )
+
+                            found = True
+
+                        elif "---" not in cell["text"]:
+                            uncertain = True
+                            print(
+                                f"判定保留：{stay_date}",
+                                cell["text"]
+                            )
+
+                    if not found:
+                        if uncertain:
+                            print("判定保留あり")
+                        else:
+                            print("空室なし")
+
+                    if month < MONTHS - 1:
+
+                        next_button = page.locator("#nav-next")
+
+                        if not next_button.is_visible():
+                            break
+
+                        next_button.click()
+
+                        page.wait_for_function(
+                            """old => document.querySelector(
+                                '#current-month'
+                            ).innerText !== old""",
+                            arg=current,
+                            timeout=20000
+                        )
+
+                        page.wait_for_timeout(3000)
+
+            except Exception as e:
+                errors.append(f"{name} {people}名: {e}")
+                print(f"取得エラー：{e}")
+
+    page.screenshot(path="page.png", full_page=True)
     browser.close()
+
+print("\n=== 全プランの空室一覧 ===")
+
+for (name, stay_date, people), (rooms, fee) in sorted(
+    results.items(),
+    key=lambda item: item[0][1]
+):
+    print(
+        f"{stay_date} {name} "
+        f"{people}名 {rooms}部屋 {fee}"
+    )
+
+if not results:
+    print("空室検出なし")
+
+if errors:
+    print("\n=== 取得エラー一覧 ===")
+    for error in errors:
+        print(error)
+    raise SystemExit(1)
