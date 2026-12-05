@@ -36,7 +36,7 @@ with sync_playwright() as p:
             'td.checkin-date-selecotor-td:visible'
         ).first.wait_for(timeout=30000)
 
-        page.wait_for_timeout(2000)
+        page.wait_for_timeout(3000)
 
         print(f"\n=== {people}名用カレンダー ===")
 
@@ -50,30 +50,47 @@ with sync_playwright() as p:
 
             cells = page.locator(
                 "td.checkin-date-selecotor-td.available:visible"
-            )
+            ).evaluate_all("""
+                elements => elements.map(el => ({
+                    date: el.querySelector(
+                        'input[name="selected-date"]'
+                    )?.value,
+                    rooms: el.querySelector(
+                        '.room-count'
+                    )?.innerText,
+                    fee: el.querySelector(
+                        '.fee'
+                    )?.innerText,
+                    html: el.outerHTML
+                }))
+            """)
 
             found = False
+            uncertain = False
 
-            for cell in cells.all():
+            for cell in cells:
 
-                raw_date = cell.locator(
-                    'input[name="selected-date"]'
-                ).get_attribute("value")
+                if not cell["date"]:
+                    uncertain = True
+                    print("日付取得不可:", cell["html"])
+                    continue
 
                 stay_date = datetime.strptime(
-                    raw_date, "%Y:%m:%d"
+                    cell["date"], "%Y:%m:%d"
                 ).date()
 
                 if stay_date < today:
                     continue
 
-                rooms = cell.locator(
-                    ".room-count"
-                ).inner_text()
+                if not cell["rooms"]:
 
-                fee = cell.locator(
-                    ".fee"
-                ).inner_text()
+                    uncertain = True
+                    print(f"表示形式要確認：{stay_date}")
+                    print(cell["html"])
+                    continue
+
+                rooms = cell["rooms"]
+                fee = cell["fee"] or "料金不明"
 
                 print(
                     f"空室あり：{stay_date} "
@@ -85,7 +102,10 @@ with sync_playwright() as p:
                 found = True
 
             if not found:
-                print("空室なし")
+                if uncertain:
+                    print("空室状況の判定保留")
+                else:
+                    print("空室なし")
 
             if month < MONTHS - 1:
 
@@ -104,7 +124,7 @@ with sync_playwright() as p:
                     timeout=20000
                 )
 
-                page.wait_for_timeout(2000)
+                page.wait_for_timeout(3000)
 
     page.screenshot(path="page.png", full_page=True)
 
